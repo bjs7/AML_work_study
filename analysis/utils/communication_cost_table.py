@@ -11,8 +11,9 @@ combination, based on:
 
 FedAvg/FedProx (F1, P2):
   Each round, K selected parties send model weights to manager + receive aggregated
-  weights back. send_local_weights() uses gnn.named_parameters() — all GINe params
-  including mlp_vert (unused in FedAvg inference but present in the model).
+  weights back. send_local_weights() uses gnn.named_parameters(), which also includes
+  mlp_vert, the SplitFed head. FedAvg never uses it (no gradient, never changes), so a
+  real deployment would not send it and W_FEDAVG excludes it: backbone + mlp.
     per_exchange = W_FEDAVG × 4 bytes
     n_exchanges  = 2 × K × T          (upload + download, T rounds)
     total        = per_exchange × n_exchanges
@@ -43,8 +44,8 @@ V1 (SplitFed):
 Note on transaction counts: the 60/20/20 split cuts at end-of-day boundaries, so
 obs_ava × 0.6 is an approximation; actual counts differ by at most a handful of batches.
 
-Note: FedAvg uses batching=False → GINe BatchNorm has no running-stats buffers;
-named_parameters() and state_dict() cover the same set of values.
+Note: F1/P2 and V1 all run with --batching (BatchNorm). W counts named_parameters()
+only, as send_local_weights() does; BatchNorm running stats are buffers and are not sent.
 """
 
 import json
@@ -84,14 +85,14 @@ TRAIN_FRAC        = 0.6          # 60/20/20 temporal split
 #                  comparable FedGraphSimple/GINe__emlps/batching__ibm_hp run)
 #
 # Architecture (same for F1/P2/V1 — same hyper_parameters.json):
-#   n_hidden=66, num_gnn_layers=2, edge_updates=True (GINe__emlps), batching=False
+#   n_hidden=66, num_gnn_layers=2, edge_updates=True (GINe__emlps), batching=True
 #
-# FedAvg send_local_weights() calls gnn.named_parameters(), which covers all
-# GINe params — including mlp_vert (manager head, unused for FedAvg inference
-# but present in the instantiated model and therefore communicated).
-#
-# V1 parties exchange per-edge 198-dim embeddings, not weights.
-# The manager's mlp_vert (21,177 params) stays server-side and is never sent.
+# GINe has two heads: mlp (horizontal, used by F1/P2) and mlp_vert (SplitFed manager
+# head). Each method only communicates the parts it trains:
+#   F1/P2: backbone + mlp. mlp_vert is in named_parameters() and so is sent by the
+#          implementation, but it is never trained, so it is left out here.
+#   V1:    parties exchange the backbone only (embeddings come from the backbone);
+#          mlp is unused, and mlp_vert stays with the manager and is never sent.
 
 EXPERIMENTS = Path(get_data_path()) / 'AML_work_study/experiments'
 
@@ -104,31 +105,28 @@ _HP_F1 = json.load(open(
 ))
 
 # Instantiate with the same arguments used in _create_gnn_model (gnn_base.py):
-# batching=False for FedAvg/FedProx (no BatchNorm running stats).
+# batching=True as in the runs (BatchNorm; same parameter count as LayerNorm).
 _model = GINe(
     num_features=1,
     num_gnn_layers=_HP_F1['num_gnn_layers'],
     n_hidden=_HP_F1['hidden_embedding_size'],
     edge_dim=41,
     edge_updates=True,   # GINe__emlps
-    batching=False,
+    batching=True,
 )
-_state = _model.state_dict()
+_state = dict(_model.named_parameters())
 
-# W_FEDAVG: all params sent by send_local_weights() via named_parameters()
-# = full GINe including mlp_vert (present in model, communicated even though
-#   gradients never flow through it in FedAvg training).
-W_FEDAVG    = sum(v.numel() for v in _state.values())
-W_V1_PARTY  = sum(v.numel() for k, v in _state.items() if not k.startswith('mlp_vert'))
-W_V1_MANAGER = sum(v.numel() for k, v in _state.items() if k.startswith('mlp_vert'))
-test1 = sum(v.numel() for k, v in _state.items() if k.startswith('mlp.'))
-W_V1_TOTAL   = W_FEDAVG   # same model class; total = party + manager
+W_HEAD_H     = sum(v.numel() for k, v in _state.items() if k.startswith('mlp.'))       # 11,277
+W_V1_MANAGER = sum(v.numel() for k, v in _state.items() if k.startswith('mlp_vert'))   # 21,177
+W_BACKBONE   = sum(v.numel() for v in _state.values()) - W_HEAD_H - W_V1_MANAGER       # 64,812
+W_FEDAVG     = W_BACKBONE + W_HEAD_H   # 76,089: backbone + horizontal head
+W_V1_PARTY   = W_BACKBONE              # 64,812: backbone only
 
 # embed_dim per party = mlp_vert first-layer input (396) / 2 parties
 EMBED_DIM = _state['mlp_vert.0.weight'].shape[1] // 2   # 198
 
-print(f"F1/P2  W (all params via named_parameters): {W_FEDAVG:,}")
-print(f"V1     W total: {W_V1_TOTAL:,}  |  party (GNN): {W_V1_PARTY:,}  |  manager (mlp_vert): {W_V1_MANAGER:,}")
+print(f"F1/P2  W (backbone + mlp, no mlp_vert): {W_FEDAVG:,}")
+print(f"V1     W party (backbone): {W_V1_PARTY:,}  |  manager (mlp_vert, not sent): {W_V1_MANAGER:,}  |  unused mlp: {W_HEAD_H:,}")
 print(f"Embed dim per party (V1): {EMBED_DIM}")
 
 
@@ -354,14 +352,18 @@ print(df[['Scenario', 'Eval', 'K', 'T', 'Per-exchange', 'Exchanges', 'Total']].t
 
 
 # =============================================================================
-# ============================= LATEX TABLE ===================================
+# ============================= LATEX TABLES ==================================
 # =============================================================================
-# Grouped by eval mode for SplitFed, with combined totals.
-# FedAvg rows first, then SplitFed Comparable (embeds + weights + total),
-# then SplitFed System (embeds + weights + total).
+# One table per eval mode, so no Eval column (the caption names the mode):
+#   communication_cost_comparable.tex  — common-bank sample
+#   communication_cost_system.tex      — full system
+# Each: FedAvg/FedProx rows, then SplitFed (embeddings + weights + total).
 
 OUT_DIR = Path(__file__).resolve().parents[3] / 'writing/Experimental-Protocol/tables/data'
 OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+# Eval-mode names as used in the paper
+EVAL_NAMES = {'Comparable': 'common-bank sample', 'System': 'full system'}
 
 def _esc(s):
     return str(s).replace('%', r'\%')
@@ -375,14 +377,12 @@ def _k_str(val):
 _KB_COMP = round(empirical_k_batch(_COMPARABLE_POOL, _df_train_comp))
 _KB_SYS  = round(empirical_k_batch(_SYSTEM_POOL, _df_train_sys))
 
-v1_comp_total_bytes = (
-    v1_embed_bytes(N_BATCHES_COMPARABLE, T_V1_COMPARABLE)
-    + v1_weight_bytes(_KB_COMP, N_BATCHES_COMPARABLE, T_V1_COMPARABLE)
-)
-v1_sys_total_bytes = (
-    v1_embed_bytes(N_BATCHES_SYSTEM, T_V1_SYSTEM)
-    + v1_weight_bytes(_KB_SYS, N_BATCHES_SYSTEM, T_V1_SYSTEM)
-)
+v1_total_bytes = {
+    'Comparable': (v1_embed_bytes(N_BATCHES_COMPARABLE, T_V1_COMPARABLE)
+                   + v1_weight_bytes(_KB_COMP, N_BATCHES_COMPARABLE, T_V1_COMPARABLE)),
+    'System':     (v1_embed_bytes(N_BATCHES_SYSTEM, T_V1_SYSTEM)
+                   + v1_weight_bytes(_KB_SYS, N_BATCHES_SYSTEM, T_V1_SYSTEM)),
+}
 
 _TOTAL_ROW = lambda eval_mode, total_b: {
     'Scenario': 'SplitFed (V1) — Total',
@@ -395,57 +395,58 @@ _TOTAL_ROW = lambda eval_mode, total_b: {
     '_total_bytes': total_b,
 }
 
-table_rows = []
-table_rows += [r.to_dict() for _, r in df[df['Scenario'].str.startswith('FedAvg')].iterrows()]
-table_rows += [r.to_dict() for _, r in df[df['Scenario'].str.startswith('SplitFed') & (df['Eval'] == 'Comparable')].iterrows()]
-table_rows.append(_TOTAL_ROW('Comparable', v1_comp_total_bytes))
-table_rows += [r.to_dict() for _, r in df[df['Scenario'].str.startswith('SplitFed') & (df['Eval'] == 'System')].iterrows()]
-table_rows.append(_TOTAL_ROW('System', v1_sys_total_bytes))
+table_rows = []   # all rows, both modes (for the summary printout)
+for eval_mode, suffix in [('Comparable', 'comparable'), ('System', 'system')]:
+    df_mode = df[df['Eval'] == eval_mode]
+    mode_rows  = [r.to_dict() for _, r in df_mode[df_mode['Scenario'].str.startswith('FedAvg')].iterrows()]
+    mode_rows += [r.to_dict() for _, r in df_mode[df_mode['Scenario'].str.startswith('SplitFed')].iterrows()]
+    mode_rows.append(_TOTAL_ROW(eval_mode, v1_total_bytes[eval_mode]))
+    table_rows += mode_rows
 
-body = []
-prev_group = None
-for row in table_rows:
-    is_split = row['Scenario'].startswith('SplitFed')
-    curr_group = ('SplitFed', row['Eval']) if is_split else ('FedAvg',)
-    if prev_group is not None and curr_group != prev_group:
-        body.append(r'\midrule')
-    prev_group = curr_group
-    total_str = (r'\textbf{' + row['Total'] + r'}') if row['Scenario'].endswith('Total') else row['Total']
-    cells = [
-        _esc(row['Scenario']),
-        _esc(row['Eval']),
-        _k_str(row['K']),
-        str(row['T']),
-        row['Per-exchange'],
-        row['Exchanges'],
-        total_str,
+    body = []
+    prev_group = None
+    for row in mode_rows:
+        curr_group = 'SplitFed' if row['Scenario'].startswith('SplitFed') else 'FedAvg'
+        if prev_group is not None and curr_group != prev_group:
+            body.append(r'\midrule')
+        prev_group = curr_group
+        total_str = (r'\textbf{' + row['Total'] + r'}') if row['Scenario'].endswith('Total') else row['Total']
+        cells = [
+            _esc(row['Scenario']),
+            _k_str(row['K']),
+            str(row['T']),
+            row['Per-exchange'],
+            row['Exchanges'],
+            total_str,
+        ]
+        body.append(' & '.join(cells) + r' \\')
+
+    lines = [
+        r'\begin{tabular}{lrrrrl}',
+        r'\toprule',
+        r'Scenario & $K$ & $T$ & Per-exchange size & Exchanges & Total \\',
+        r'\midrule',
+        *body,
+        r'\bottomrule',
+        r'\end{tabular}',
     ]
-    body.append(' & '.join(cells) + r' \\')
-
-lines = [
-    r'\begin{tabular}{llrrrrl}',
-    r'\toprule',
-    r'Scenario & Eval & $K$ & $T$ & Per-exchange size & Exchanges & Total \\',
-    r'\midrule',
-    *body,
-    r'\bottomrule',
-    r'\end{tabular}',
-]
-TEX_PATH = OUT_DIR / 'communication_cost.tex'
-TEX_PATH.write_text('\n'.join(lines) + '\n')
-print(f'\nLaTeX table → {TEX_PATH}')
+    tex_path = OUT_DIR / f'communication_cost_{suffix}.tex'
+    tex_path.write_text('\n'.join(lines) + '\n')
+    print(f'LaTeX table ({EVAL_NAMES[eval_mode]}) → {tex_path}')
 
 CSV_PATH = OUT_DIR / 'communication_cost.csv'
-df[['Scenario', 'Eval', 'K', 'T', 'Per-exchange', 'Exchanges', 'Total']].to_csv(CSV_PATH, index=False)
+_csv = df[['Scenario', 'Eval', 'K', 'T', 'Per-exchange', 'Exchanges', 'Total']].copy()
+_csv['Eval'] = _csv['Eval'].map(EVAL_NAMES)
+_csv.to_csv(CSV_PATH, index=False)
 print(f'CSV         → {CSV_PATH}')
 
 # %%
 
 # Summary printout
 print('\n=== Summary ===')
-print(f'W (FedAvg, all named_params) = {W_FEDAVG:,} params × 4 bytes = {fmt_bytes(W_FEDAVG * 4)}')
+print(f'W (FedAvg, backbone + mlp) = {W_FEDAVG:,} params × 4 bytes = {fmt_bytes(W_FEDAVG * 4)}')
 print(f'Embed dim (V1) = {EMBED_DIM}')
 for row in table_rows:
-    print(f"  {row['Scenario'][:25]:25s} {row['Eval']:12s}  total={row['Total']}")
+    print(f"  {row['Scenario'][:25]:25s} {EVAL_NAMES[row['Eval']]:20s}  total={row['Total']}")
 
 # %%

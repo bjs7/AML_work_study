@@ -1,8 +1,9 @@
 #!/bin/bash
 # =============================================================================
 # Download booster (XGBoost / SecureBoost) results from HPC.
-# Covers the 6 standard booster jobs (submit_booster_training.sh) and
-# the SecureBoost comparable job (run_secureboost_comparable.sh).
+# Covers the 6 standard booster jobs (submit_booster_training.sh), the
+# SecureBoost comparable job (run_secureboost_comparable.sh), and the
+# raw-feature (no_gfp) runs from submit_tabular_baseline.sh.
 #
 # All paths follow:
 #   experiments/small_HI/split_0.6_0.2/{eval_mode}/{fl_algo}/xgboost/{data_folder}/
@@ -28,6 +29,8 @@ EXPERIMENTS=(
     "full_info system standard FE|small_HI/split_0.6_0.2/system/full_info/xgboost/default"
     "full_info system IBM FE      |small_HI/split_0.6_0.2/system/full_info/xgboost/ibm_fe"
     "individual system standard FE|small_HI/split_0.6_0.2/system/individual/xgboost/default"
+    "full_info system raw features (no graph features) |small_HI/split_0.6_0.2/system/full_info/xgboost/no_gfp"
+    "individual system raw features (no graph features)|small_HI/split_0.6_0.2/system/individual/xgboost/no_gfp"
     "full_info comparable standard FE|small_HI/split_0.6_0.2/comparable/full_info/xgboost/default"
     "full_info comparable IBM FE      |small_HI/split_0.6_0.2/comparable/full_info/xgboost/ibm_fe"
     "individual comparable standard FE|small_HI/split_0.6_0.2/comparable/individual/xgboost/default"

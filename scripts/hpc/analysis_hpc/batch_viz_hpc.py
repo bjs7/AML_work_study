@@ -61,7 +61,9 @@ assert _EVAL_MODE in ('comparable', 'system'), f"EVAL_MODE must be 'comparable' 
 # with _EVAL_MODE = 'system'. Without an override, the seed is SEED_PICK % n_laund.
 _VIZ_PICKS = {
     'comparable': dict(batch_indices=[1, 3], seed_override={1: 430559}),
-    'system':     dict(batch_indices=[1, 3], seed_override={1: 430559}),
+    # Picked from the system cone_candidates overviews (batches 0-59, default seed):
+    # 13 = most of the cone unseen by both banks, 59 = most of it seen by the sender bank.
+    'system':     dict(batch_indices=[13, 59], seed_override={13: 2835271, 59: 1588531}),
 }
 BATCH_INDICES           = _VIZ_PICKS[_EVAL_MODE]['batch_indices']
 
@@ -75,7 +77,9 @@ BATCH_INDICES           = _VIZ_PICKS[_EVAL_MODE]['batch_indices']
 VIZ_TARGET = os.environ.get('VIZ_TARGET', 'all')
 assert VIZ_TARGET in ('all', 'cone_candidates'), f"VIZ_TARGET must be 'all' or 'cone_candidates', got {VIZ_TARGET!r}"
 _CONE_ONLY = VIZ_TARGET == 'cone_candidates'
-CONE_CANDIDATE_BATCHES = list(range(20, 60))   # batches 0-19 were drawn in the first candidates run
+# Candidates were browsed in two runs (0-19, then 20-59). Now only the picks, so a
+# 'cones' run just redraws the paper figure.
+CONE_CANDIDATE_BATCHES = list(_VIZ_PICKS[_EVAL_MODE]['batch_indices'])
 if _CONE_ONLY:
     BATCH_INDICES = sorted(set(CONE_CANDIDATE_BATCHES) | set(BATCH_INDICES))
 SEED_MUST_BE_LAUNDERING = True
