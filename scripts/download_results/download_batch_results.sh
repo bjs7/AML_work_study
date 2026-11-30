@@ -7,10 +7,14 @@
 #                  (*.tex, *.csv) to tables/party_visibility/<EVAL_MODE>/ in the writing repo.
 # cones          : syncs only hpc_output/<EVAL_MODE>/cone_candidates/ and copies nothing
 #                  into the writing repo.
+# figure         : downloads only the paper's cone figure (batch_viz_cell3_mp_cone_hpc.pdf,
+#                  the two _VIZ_PICKS batches) and copies it to figs/party_visibility/<EVAL_MODE>/.
+#                  Both the 'viz' job (hpc_output/<EVAL_MODE>/) and the 'cones' job
+#                  (hpc_output/<EVAL_MODE>/cone_candidates/) write it; the newer one is taken.
 # Run this from your local machine after the job completes.
 #
 # Usage:
-#   bash scripts/download_results/download_batch_results.sh [system|comparable] [all|cones] [user@host]
+#   bash scripts/download_results/download_batch_results.sh [system|comparable] [all|cones|figure] [user@host]
 #
 # Defaults: system, all, and the host vsc36278@login.hpc.kuleuven.be (same as the other
 # download scripts; uses the login.hpc.kuleuven.be entry in ~/.ssh/config).
@@ -22,8 +26,8 @@ EVAL_MODE="${1:-system}"
 WHAT="${2:-all}"
 HOST="${3:-vsc36278@login.hpc.kuleuven.be}"
 if [[ "$EVAL_MODE" != "system" && "$EVAL_MODE" != "comparable" ]] || \
-   [[ "$WHAT" != "all" && "$WHAT" != "cones" ]]; then
-    echo "Usage: bash download_batch_results.sh [system|comparable] [all|cones] [user@host]  (got: '$EVAL_MODE' '$WHAT')" >&2
+   [[ ! "$WHAT" =~ ^(all|cones|figure)$ ]]; then
+    echo "Usage: bash download_batch_results.sh [system|comparable] [all|cones|figure] [user@host]  (got: '$EVAL_MODE' '$WHAT')" >&2
     exit 1
 fi
 
@@ -36,6 +40,26 @@ LOCAL_OUT="$SCRIPT_DIR/hpc_output"
 WRITING="$HOME/projects/AML_work_study/writing/Experimental-Protocol"
 FIGS_DEST="$WRITING/figs/party_visibility/$EVAL_MODE"
 TABLES_DEST="$WRITING/tables/party_visibility/$EVAL_MODE"
+
+# --- paper cone figure only ---
+if [[ "$WHAT" == "figure" ]]; then
+    FIG="batch_viz_cell3_mp_cone_hpc.pdf"
+    # Newest of the two places the viz / cones jobs write it.
+    remote_fig=$(ssh "$HOST" "cd ${REMOTE_BASE}/hpc_output/$EVAL_MODE && ls -t $FIG cone_candidates/$FIG 2>/dev/null | head -1" || true)
+    if [[ -z "$remote_fig" ]]; then
+        echo "No $FIG found under $REMOTE_BASE/hpc_output/$EVAL_MODE/ (viz/cones job not run or not finished?)" >&2
+        exit 1
+    fi
+    local_fig="$LOCAL_OUT/$EVAL_MODE/$remote_fig"
+    mkdir -p "$(dirname "$local_fig")" "$FIGS_DEST"
+    echo "Downloading $HOST:$REMOTE_BASE/hpc_output/$EVAL_MODE/$remote_fig"
+    echo "          → $local_fig"
+    rsync -avz --progress "${HOST}:${REMOTE_BASE}/hpc_output/$EVAL_MODE/$remote_fig" "$local_fig"
+    cp "$local_fig" "$FIGS_DEST/$FIG"
+    echo ""
+    echo "Copied → $FIGS_DEST/$FIG"
+    exit 0
+fi
 
 # --- cone candidates only ---
 if [[ "$WHAT" == "cones" ]]; then
