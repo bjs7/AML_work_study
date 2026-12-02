@@ -5,6 +5,9 @@
 # all   (default): syncs hpc_output/<EVAL_MODE>/ from the cluster, then copies the
 #                  figures (*.pdf) to figs/party_visibility/<EVAL_MODE>/ and the tables
 #                  (*.tex, *.csv) to tables/party_visibility/<EVAL_MODE>/ in the writing repo.
+# viz            : downloads only the figures of the 'viz' job (hpc_output/<EVAL_MODE>/*.pdf,
+#                  i.e. batch_viz_cell*_hpc.pdf) and copies them to figs/party_visibility/<EVAL_MODE>/.
+#                  No tables, no cone_candidates/.
 # cones          : syncs only hpc_output/<EVAL_MODE>/cone_candidates/ and copies nothing
 #                  into the writing repo.
 # figure         : downloads only the paper's cone figure (batch_viz_cell3_mp_cone_hpc.pdf,
@@ -14,7 +17,7 @@
 # Run this from your local machine after the job completes.
 #
 # Usage:
-#   bash scripts/download_results/download_batch_results.sh [system|comparable] [all|cones|figure] [user@host]
+#   bash scripts/download_results/download_batch_results.sh [system|comparable] [all|viz|cones|figure] [user@host]
 #
 # Defaults: system, all, and the host vsc36278@login.hpc.kuleuven.be (same as the other
 # download scripts; uses the login.hpc.kuleuven.be entry in ~/.ssh/config).
@@ -26,8 +29,8 @@ EVAL_MODE="${1:-system}"
 WHAT="${2:-all}"
 HOST="${3:-vsc36278@login.hpc.kuleuven.be}"
 if [[ "$EVAL_MODE" != "system" && "$EVAL_MODE" != "comparable" ]] || \
-   [[ ! "$WHAT" =~ ^(all|cones|figure)$ ]]; then
-    echo "Usage: bash download_batch_results.sh [system|comparable] [all|cones|figure] [user@host]  (got: '$EVAL_MODE' '$WHAT')" >&2
+   [[ ! "$WHAT" =~ ^(all|viz|cones|figure)$ ]]; then
+    echo "Usage: bash download_batch_results.sh [system|comparable] [all|viz|cones|figure] [user@host]  (got: '$EVAL_MODE' '$WHAT')" >&2
     exit 1
 fi
 
@@ -58,6 +61,31 @@ if [[ "$WHAT" == "figure" ]]; then
     cp "$local_fig" "$FIGS_DEST/$FIG"
     echo ""
     echo "Copied → $FIGS_DEST/$FIG"
+    exit 0
+fi
+
+# --- viz job figures only (top-level PDFs, no tables, no subfolders) ---
+if [[ "$WHAT" == "viz" ]]; then
+    mkdir -p "$LOCAL_OUT/$EVAL_MODE" "$FIGS_DEST"
+    echo "Downloading figures from $HOST:$REMOTE_BASE/hpc_output/$EVAL_MODE/*.pdf"
+    echo "          → $LOCAL_OUT/$EVAL_MODE/"
+    echo ""
+    # Trailing slash on the source: its contents land in $LOCAL_OUT/$EVAL_MODE/.
+    # Only *.pdf at the top level; subfolders (cone_candidates/) and tables are skipped.
+    rsync -avz --progress --include='*.pdf' --exclude='*' \
+        "${HOST}:${REMOTE_BASE}/hpc_output/$EVAL_MODE/" \
+        "$LOCAL_OUT/$EVAL_MODE/"
+    shopt -s nullglob
+    figs=("$LOCAL_OUT/$EVAL_MODE"/*.pdf)
+    echo ""
+    if (( ${#figs[@]} )); then
+        cp "${figs[@]}" "$FIGS_DEST/"
+        echo "Copied ${#figs[@]} figure(s) → $FIGS_DEST/"
+        ls -lh "$FIGS_DEST/"
+    else
+        echo "No figures found (viz job not run or not finished?)" >&2
+        exit 1
+    fi
     exit 0
 fi
 

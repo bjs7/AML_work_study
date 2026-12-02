@@ -55,6 +55,9 @@ def _build_path(manager):
     view_mode = getattr(manager.args['fl_parser'], 'view_mode', 'both')
     if view_mode != 'both':
         algo_subfolder = f'{algo_subfolder}_view_{view_mode}' if algo_subfolder else f'view_{view_mode}'
+    sync_every = getattr(manager.args['fl_parser'], 'sync_every', None)
+    if sync_every:
+        algo_subfolder = f'{algo_subfolder}_sync{sync_every}' if algo_subfolder else f'sync{sync_every}'
 
     opt_name = getattr(manager.args['fl_parser'], 'optimizer', 'adam')
     if opt_name != 'adam':
@@ -268,6 +271,9 @@ def create_experiment_config(manager):
         view_mode = getattr(manager.args['fl_parser'], 'view_mode', 'both')
         if view_mode != 'both':
             fl_cfg["view_mode"] = view_mode
+        sync_every = getattr(manager.args['fl_parser'], 'sync_every', None)
+        if sync_every:
+            fl_cfg["sync_every"] = sync_every
 
     model_cfg = {
         "model_type": model_type,

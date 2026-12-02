@@ -6,6 +6,7 @@ sys.path.append('/home/nam_07/projects/AML_work_study/AML_work_study/analysis/li
 from analysis_functions import (
     assert_paths_exist,
     build_scenario_summary_table,
+    write_regime_table,
     build_pattern_recall_comparison,
     pattern_recall_delta_vs_baseline,
 )
@@ -27,15 +28,13 @@ CSV_HETEROGENEITY    = f'{LOCAL_TABLES}/heterogeneity'
 
 scenario_map_gnn = build_scenario_map(["S1", "S2", "S3", "S4", "F1", "P2", "V1"], eval_mode=EVAL_MODE)
 
-# Boosters kept separate; loaded explicitly (include_boost=True) since path-checking
-# still needs them even though the headline baselines table excludes them by default
-# (see INCLUDE_BOOST_DEFAULT in scenarios.py). B4 omitted — no system-eval data yet.
-scenario_map_boosters = build_scenario_map(["B1", "B2", "B3"], eval_mode=EVAL_MODE, include_boost=True)
+# Simple tabular baseline (XGBoost), loaded explicitly (include_boost=True; boosters are
+# off by default, see INCLUDE_BOOST_DEFAULT in scenarios.py). Pooled and bank-level, each
+# with raw features only and with the snapML graph features. B1 (IBM FE) and B4
+# (SecureBoost, no system-eval data) are left out.
+scenario_map_boosters = build_scenario_map(["B5", "B2", "B6", "B3"], eval_mode=EVAL_MODE, include_boost=True)
 
-# GNN-only by default (boosters excluded — see INCLUDE_BOOST_DEFAULT in scenarios.py).
-# Flip to `{**scenario_map_gnn, **scenario_map_boosters}` once B-series results are
-# good enough to show in the headline table again.
-scenario_map_all = scenario_map_gnn
+scenario_map_all = {**scenario_map_gnn, **scenario_map_boosters}
 
 scenario_map_fedavg_sens = build_scenario_map(
     ["F0", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"], eval_mode=EVAL_MODE)
@@ -45,15 +44,20 @@ scenario_map_heterogeneity = build_scenario_map(
 
 # %% ========== Orderings ==========
 
-# Layout C — GNN limits | Non-GNN | Federated GNN
-# B4 (SecureBoost) excluded: no system eval results yet. B1-B3 excluded from the
-# table by default too (see scenario_map_all above) but stay listed here as intent.
+# Layout C — Non-GNN | GNN limits | Federated GNN
 order_C = {
+    "non_gnn":    ["B2", "B3"],         # XGBoost with graph features: centralized, bank-level
     "gnn_limits": ["S2", "S3", "S4"],   # S1 dropped (Tarik: S2, S3, best horizontal, V1)
-    "non_gnn":    ["B1", "B2", "B3"],
     "fed_gnn":    ["F1", "P2", "V1"],
 }
 order_C_flat = [s for group in order_C.values() for s in group]
+
+# Appendix: XGBoost with vs. without the graph features (raw-only B5/B6 left out of Table 5)
+order_boost = {
+    "centralized": ["B2", "B5"],
+    "bank_level":  ["B3", "B6"],
+}
+order_boost_flat = [s for group in order_boost.values() for s in group]
 
 fedavg_order  = ["F0", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"]
 fedprox_order = ["P1", "P2", "P3"]
@@ -70,13 +74,44 @@ assert_paths_exist(scenario_map_fedprox_mu)
 assert_paths_exist(scenario_map_heterogeneity)
 
 # %% ========== Baseline summary table — Layout C (paradigm grouped) ==========
-# Boosters (B1-B3) excluded from this headline table by default — see
-# INCLUDE_BOOST_DEFAULT in scenarios.py.
 
 baselines_df, _ = build_scenario_summary_table(
     scenario_map_all,
     out_dir=TABLES_BASELINES, order=order_C_flat, groups=order_C,
     out_name="baselines_grouped_system",
+    csv_dir=CSV_BASELINES,
+)
+
+# Rows grouped by regime (overwrites the plain .tex above; the CSV keeps the ID/Scenario layout).
+# XGBoost rows: raw + snapML graph features (stated in the caption).
+# Column headers for the paper. False negatives dropped: Detected + missed is the same
+# for every row (all illicit test transactions), so the column only repeats Detected.
+headers_C = {"True Pos.": "Detected", "False Pos.": "False alerts", "False Neg.": None}
+
+# Appendix (full): all nine rows.
+regimes_C_full = {
+    "Centralized": {"B2": "XGBoost", "S2": "GNN"},
+    "Bank-level":  {"B3": "XGBoost", "S3": "GNN (batching)", "S4": "GNN (no batching)"},
+    "Federated":   {"F1": "Horizontal FL (FedAvg)", "P2": r"Horizontal FL (FedProx, $\mu=0.1$)", "V1": "SplitFed"},
+}
+write_regime_table(baselines_df, regimes_C_full, f"{TABLES_BASELINES}/baselines_grouped_system_full.tex",
+                   show_ids=False, rename=headers_C)
+
+# Main text (Table 5): without bank-level GNN (no batching, S4) and FedAvg (F1).
+regimes_C = {
+    "Centralized": {"B2": "XGBoost", "S2": "GNN"},
+    "Bank-level":  {"B3": "XGBoost", "S3": "GNN"},
+    "Federated":   {"P2": r"Horizontal FL (FedProx, $\mu=0.1$)", "V1": "SplitFed"},
+}
+write_regime_table(baselines_df, regimes_C, f"{TABLES_BASELINES}/baselines_grouped_system.tex",
+                   show_ids=False, rename=headers_C)
+
+# %% ========== Appendix: XGBoost with / without graph features ==========
+
+boosters_df, _ = build_scenario_summary_table(
+    scenario_map_boosters,
+    out_dir=TABLES_BASELINES, order=order_boost_flat, groups=order_boost,
+    out_name="boosters_gfp_system",
     csv_dir=CSV_BASELINES,
 )
 

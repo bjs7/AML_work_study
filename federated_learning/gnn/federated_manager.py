@@ -22,6 +22,7 @@ from .fedgraph import setup, forward, training_utils
 from .fedgraph.batching import process_lazy_batch, LAZY_BATCH_KEY
 from .splitfed import setup as simple_setup, forward as simple_forward
 from .splitfed.batching import process_lazy_batch_splitfed
+from .splitfed.local_sync import LocalPartySync
 from .restricted_merge import forward as rm_forward
 
 logger = logging.getLogger(__name__)
@@ -299,6 +300,9 @@ class FLGNNManagerFedGraph(GNNCommunicationMixin, GNNMixinManager):
                     _sync(); dt_bwd = time.perf_counter() - t_bwd
                     t_opt = time.perf_counter()
                 self.optimizer.step()
+                local_sync = getattr(self, 'local_sync', None)
+                if local_sync is not None:   # --sync_every: party Adam steps, FedAvg when due
+                    local_sync.step(self.ctx['train'][batch_key]['batch_labels'], batch_banks)
                 if profile:
                     _sync(); dt_opt = time.perf_counter() - t_opt
                     timing_batches.append({
@@ -313,6 +317,8 @@ class FLGNNManagerFedGraph(GNNCommunicationMixin, GNNMixinManager):
                 train_loss += loss.item()
 
             training_utils.log_train_performance(all_labels, all_preds, train_loss, epoch, epochs)
+            if getattr(self, 'local_sync', None) is not None:
+                self.local_sync.sync()   # evaluate and save the single global GNN
 
             # Validation phase (model selection)
             if profile:
@@ -411,6 +417,19 @@ class FLGNNManagerSplitFed(FLGNNManagerFedGraph):
     def setup(self, batching=True, batching_mode='simple'):
         """Set up SplitFed training structures (no intersection tracking)."""
         simple_setup.setup_splitfed(self, batching=batching, batching_mode=batching_mode)
+
+    def setup_model(self, hyperparameters, laundering_values):
+        """With --sync_every, parties train their own GNN copies between syncs: the
+        optimizer then only updates the manager's mlp_vert."""
+        hyperparameters = super().setup_model(hyperparameters, laundering_values)
+        sync_every = getattr(self.args['fl_parser'], 'sync_every', None)
+        self.local_sync = None
+        if sync_every:
+            lr = hyperparameters.get('learning_rate')
+            self.local_sync = LocalPartySync(
+                self.model.gnn, self.get_parties_for_mode('train').keys(), lr, sync_every)
+            self.optimizer = torch.optim.Adam(self.model.gnn.mlp_vert.parameters(), lr=lr)
+        return hyperparameters
 
     def forward_pass(self, mode, batch_num, batch_banks, batch_data):
         """Run full local GNN per party, collect and concatenate final embeddings."""

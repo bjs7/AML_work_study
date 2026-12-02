@@ -19,6 +19,7 @@ Usage:
 """
 
 import argparse
+import sys
 import time
 
 import numpy as np
@@ -180,4 +181,6 @@ def _after_report(manager, algo):
 
 
 if __name__ == '__main__':
+    if '--sync_every' in sys.argv:
+        core.fine_gnn_timing = False   # per-party GNN passes: GNN time is reported within forward
     core.run_benchmark(['SplitFed'], after_report=_after_report)

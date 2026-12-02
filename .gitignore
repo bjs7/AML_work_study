@@ -87,6 +87,7 @@ analysis/utils/pasted_output_*.txt
 
 # Local scratch/test files
 main_test.py
+main_test_.py
 test.py
 test_script.py
 fedvert_new.py

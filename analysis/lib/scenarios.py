@@ -45,10 +45,10 @@ SCENARIO_KWARGS = {
 }
 
 SCENARIO_NAMES = {
-    "S1": "Full-info GNN (R0, BN)",
-    "S2": "Full-info GNN (R1, LN)",
-    "S3": "Individual GNN (batching)",
-    "S4": "Individual GNN (full batch)",
+    "S1": "Centralized GNN (R0, BN)",
+    "S2": "Centralized GNN (R1, LN)",
+    "S3": "Bank-level GNN (batching)",
+    "S4": "Bank-level GNN (full batch)",
     "F1": "FedAvg (GNN)",
     "P2": r"FedProx ($\mu$=0.1)",
     "V1": _ALGO_DISPLAY.get('FedGraphSimple', 'FedGraphSimple'),
@@ -140,12 +140,12 @@ BOOST_SCENARIO_KWARGS = {
     "B6": dict(fl_algo="individual", model="xgboost", no_gfp=True),
 }
 BOOST_SCENARIO_NAMES = {
-    "B1": "XGBoost full-info (R0)",
-    "B2": "XGBoost full-info (R1)",
-    "B3": "XGBoost individual (std FE)",
+    "B1": "XGBoost centralized (R0)",
+    "B2": "XGBoost centralized (raw + graph feat.)",
+    "B3": "XGBoost bank-level (raw + graph feat.)",
     "B4": "SecureBoost",
-    "B5": "XGBoost full-info (raw features, no graph features)",
-    "B6": "XGBoost individual (raw features, no graph features)",
+    "B5": "XGBoost centralized (raw)",
+    "B6": "XGBoost bank-level (raw)",
 }
 
 # Flip to True once B-series results are good enough to show by default.

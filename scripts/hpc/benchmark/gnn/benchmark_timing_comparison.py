@@ -179,19 +179,23 @@ _orig_fs_bat   = _fs_bat_mod.process_lazy_batch_splitfed
 def _gnn_section():
     return 'party_gnn_recompute' if _phase == 'bwd' else 'party_gnn'
 
+# Off for per-party GNN passes (SplitFed --sync_every): a synced section per party
+# call would add thousands of CUDA syncs per batch and distort the totals.
+fine_gnn_timing = True
+
 def _t_emed(self, *a, **kw):
     t = _active_timer
-    if t is None: return _orig_emed(self, *a, **kw)
+    if t is None or not fine_gnn_timing: return _orig_emed(self, *a, **kw)
     with t.section(_gnn_section()): return _orig_emed(self, *a, **kw)
 
 def _t_apply(self, *a, **kw):
     t = _active_timer
-    if t is None: return _orig_apply(self, *a, **kw)
+    if t is None or not fine_gnn_timing: return _orig_apply(self, *a, **kw)
     with t.section(_gnn_section()): return _orig_apply(self, *a, **kw)
 
 def _t_prep(self, *a, **kw):
     t = _active_timer
-    if t is None: return _orig_prep(self, *a, **kw)
+    if t is None or not fine_gnn_timing: return _orig_prep(self, *a, **kw)
     with t.section(_gnn_section()): return _orig_prep(self, *a, **kw)
 
 def _t_fg_fwd(*a, **kw):
@@ -308,12 +312,18 @@ def run_epochs(manager, timer: SectionTimer, n_epochs: int, max_batches: int = 0
             preds, labels = manager.forward_pass('train', batch_key, batch_banks, batch_data)
             loss = manager.loss_fn(preds, labels)
             _phase = 'bwd'
+            local_sync = getattr(manager, 'local_sync', None)
             with timer.section('backward'):
                 loss.backward()
                 manager.optimizer.step()
+                if local_sync is not None:   # SplitFed --sync_every: per-party Adam + FedAvg when due
+                    with timer.section('party_step'):
+                        local_sync.step(manager.ctx['train'][batch_key]['batch_labels'], batch_banks)
             _phase = 'fwd'
             n_this += 1
         timer.n_batches['train'] += n_this
+        if getattr(manager, 'local_sync', None) is not None:
+            manager.local_sync.sync()
 
         # Validation: total time only (no inner sections), per batch
         _active_timer = None
@@ -488,9 +498,11 @@ def report(timer: SectionTimer, algo: str, full_train_batches: int, full_vali_ba
     party_ms = pb('party_gnn')
     merge_ms = pb('rm_merge_build')
     head_ms  = pb('manager_head')
-    other_ms = max(0.0, fwd_ms - party_ms - head_ms - (0 if np.isnan(merge_ms) else merge_ms))
+    other_ms = max(0.0, fwd_ms - (0 if np.isnan(party_ms) else party_ms) - head_ms
+                   - (0 if np.isnan(merge_ms) else merge_ms))
     bwd_ms   = pb('backward')
     recomp_ms = pb('party_gnn_recompute')
+    party_step_ms = pb('party_step')
     n_vali   = timer.n_batches['vali']
     vali_batch_ms = float(np.sum(timer.times['validation'])) * 1000 / n_vali if n_vali else float('nan')
 
@@ -522,10 +534,16 @@ def report(timer: SectionTimer, algo: str, full_train_batches: int, full_vali_ba
     row("↳ GNN", party_ms, indent='  ')
     row("↳ merge-graph build (CPU)", merge_ms, indent='  ')
     row("↳ head (mlp / mlp_vert)", head_ms, indent='  ')
-    label = "↳ embedding exchange (derived)" if algo == 'FedGraph' else "↳ other: assembly, batching, transfer"
+    if algo == 'FedGraph':
+        label = "↳ embedding exchange (derived)"
+    elif np.isnan(party_ms):
+        label = "↳ per-party GNN passes + assembly"
+    else:
+        label = "↳ other: assembly, batching, transfer"
     row(label, other_ms, indent='  ')
     row("backward + optimizer step", bwd_ms)
     row("↳ GNN recompute (checkpointing)", recomp_ms, indent='  ')
+    row("↳ per-party Adam + FedAvg sync", party_step_ms, indent='  ')
     row("total", per_batch_total)
     print(f"\n  Per vali batch (fetch + forward):  {vali_batch_ms:9.1f} ms")
 

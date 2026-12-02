@@ -69,6 +69,28 @@ def _collect_embeddings_sequential(batch_banks, batch_data, device, dp_clip, dp_
     return embedding_tensors, index_to_position
 
 
+def _collect_embeddings_local(local_sync, batch_banks, batch_data, device, dp_clip, dp_noise_scale):
+    """Per-party GNN pass with each party's own weights (--sync_every training)."""
+    local_sync.prepare_batch(batch_banks)
+    embedding_tensors = {}
+    index_to_position = {}
+    for i, bank_id in enumerate(batch_banks):
+        _, party_data = batch_data[bank_id]
+        edge_attr = party_data.edge_attr.to(device)
+        emb = local_sync.party_embeddings(
+            i, party_data.x.to(device), party_data.edge_index.to(device), edge_attr[:, 1:])
+        if dp_clip is not None:
+            norms = emb.norm(dim=1, keepdim=True).clamp(min=1e-8)
+            emb = emb * (dp_clip / norms.clamp(min=dp_clip))
+        if dp_noise_scale > 0.0:
+            emb = emb + torch.randn_like(emb) * dp_noise_scale
+        embedding_tensors[bank_id] = emb
+        index_to_position[bank_id] = {
+            int(gid): pos for pos, gid in enumerate(party_data.edge_attr[:, 0].cpu())
+        }
+    return embedding_tensors, index_to_position
+
+
 def _collect_embeddings_batched(batch_banks, batch_data, device, dp_clip, dp_noise_scale):
     """Run all party GNN forward passes in one batched GPU call.
 
@@ -193,7 +215,11 @@ def build_view_embeddings(manager, mode, batch_num, batch_banks, batch_data, use
     dp_clip = getattr(manager.args['fl_parser'], 'dp_clip', None)
     dp_noise_scale = getattr(manager.args['fl_parser'], 'dp_noise_scale', 0.0)
 
-    if use_batched:
+    local_sync = getattr(manager, 'local_sync', None)
+    if local_sync is not None and mode == 'train':
+        embedding_tensors, index_to_position = _collect_embeddings_local(
+            local_sync, batch_banks, batch_data, device, dp_clip, dp_noise_scale)
+    elif use_batched:
         embedding_tensors, index_to_position = _collect_embeddings_batched(
             batch_banks, batch_data, device, dp_clip, dp_noise_scale
         )

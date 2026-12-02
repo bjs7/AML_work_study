@@ -222,6 +222,12 @@ def fl_parser():
                         help='L2 norm clipping threshold applied to embeddings before DP noise '
                              '(None = no clipping). Required for a formal DP guarantee.')
 
+    # SplitFed weight synchronisation
+    parser.add_argument('--sync_every', default=None, type=int,
+                        help='SplitFed: parties train their own GNN copies (own Adam state) and the '
+                             'manager FedAvg-syncs them every k batches and at each epoch end. '
+                             'Unset = shared GNN, i.e. synced every batch (default behaviour)')
+
     # Single-view SplitFed: the manager only ever receives one bank's embedding
     parser.add_argument('--view_mode', default='both', type=str,
                         choices=['both', 'sender_only', 'receiver_only'],

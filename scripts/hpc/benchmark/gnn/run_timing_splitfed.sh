@@ -14,6 +14,8 @@
 # =============================================================================
 # Usage:
 #   bash scripts/hpc/benchmark/gnn/run_timing_splitfed.sh
+#   bash scripts/hpc/benchmark/gnn/run_timing_splitfed.sh --sync_every 1
+#       → per-party training mode (timing only; the equivalence checks are skipped)
 # Results:
 #   grep -A30 'Per train batch'      logs/aml_timing_SplitFed_<jobid>.log
 #   grep -A10 'Batched vs sequential' logs/aml_timing_SplitFed_<jobid>.log
@@ -41,14 +43,21 @@ FLAGS="--fl_algo SplitFed \
 --model GINe --size small --ir HI \
 --ibm_hp --emlps --batching --batching_mode lazy_link_neighbor \
 --eval_mode system --max_workers $CPUS --num_rounds 20 \
---n_benchmark_epochs 1 --n_benchmark_batches $N_BATCHES --n_explicit_batches 0 \
---check_subgraph_equivalence 10 \
---check_batched_equivalence $N_BATCHES --load_weights $SF_MODEL"
+--n_benchmark_epochs 1 --n_benchmark_batches $N_BATCHES --n_explicit_batches 0"
+
+EXTRA_FLAGS="$*"
+JOB_NAME="aml_timing_SplitFed"
+if [[ -z "$EXTRA_FLAGS" ]]; then
+    FLAGS="$FLAGS --check_subgraph_equivalence 10 --check_batched_equivalence $N_BATCHES --load_weights $SF_MODEL"
+else
+    FLAGS="$FLAGS $EXTRA_FLAGS"
+    JOB_NAME="${JOB_NAME}_$(echo "$EXTRA_FLAGS" | tr -d ' -')"
+    TIME="03:00:00"   # per-party training passes are slower
+fi
 
 mkdir -p logs
 
-JOB_NAME="aml_timing_SplitFed"
-echo "Submitting: $JOB_NAME ($N_BATCHES train + $N_BATCHES vali batches, equivalence check)"
+echo "Submitting: $JOB_NAME ($N_BATCHES train + $N_BATCHES vali batches${EXTRA_FLAGS:+, $EXTRA_FLAGS})"
 sbatch \
     -M "$CLUSTER" \
     --account="$ACCOUNT" \

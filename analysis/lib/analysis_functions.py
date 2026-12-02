@@ -368,6 +368,56 @@ def build_scenario_summary_table(scenario_map, out_dir="tables", order=None, out
     return summary_df, per_seed
 
 
+def write_regime_table(summary_df, regimes, out_path, show_ids=True, rename=None):
+    """Write a summary table (from build_scenario_summary_table) grouped by regime.
+
+    regimes: {regime label: {scenario id: model/framework label}} in display order,
+             e.g. {"Centralized": {"B2": "XGBoost", "S2": "GNN"}, ...}.
+             Labels are written as LaTeX as-is (so "$\\mu$" works).
+    rename:  optional {metric column: new header}; a value of None drops the column,
+             e.g. {"True Pos.": "Detected", "False Neg.": None}.
+    The first column holds the regime as a \\multirow over its rows, the second the
+    model/framework label (with the scenario id in parentheses if show_ids, merged into a trailing "(...)"), followed
+    by the metric columns of summary_df. Regimes are separated by \\midrule.
+    """
+    rename = rename or {}
+    by_id = summary_df.set_index("ID")
+    metric_cols = [c for c in summary_df.columns
+                   if c not in ("ID", "Scenario") and not (c in rename and rename[c] is None)]
+    headers = [rename.get(c, c) for c in metric_cols]
+    lines = [
+        r"\begin{tabular}{ll" + "l" * len(metric_cols) + "}",
+        r"\toprule",
+        " & ".join(["Regime", "Model/Framework", *headers]) + r" \\",
+        r"\midrule",
+    ]
+    blocks = []
+    for regime, models in regimes.items():
+        present = [(sid, lab) for sid, lab in models.items() if sid in by_id.index]
+        if not present:
+            continue
+        block = []
+        for i, (sid, label) in enumerate(present):
+            first = rf"\multirow{{{len(present)}}}{{*}}{{{regime}}}" if i == 0 else ""
+            if not show_ids:
+                name = label
+            elif label.endswith(")"):        # "GNN (batching)" -> "GNN (batching, S3)"
+                name = f"{label[:-1]}, {sid})"
+            else:
+                name = f"{label} ({sid})"
+            vals = [str(by_id.loc[sid, c]) for c in metric_cols]
+            block.append(" & ".join([first, name, *vals]) + r" \\")
+        blocks.append(block)
+    for j, block in enumerate(blocks):
+        if j > 0:
+            lines.append(r"\midrule")
+        lines += block
+    lines += [r"\bottomrule", r"\end{tabular}"]
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines) + "\n")
+
+
 def build_delta_table(scenario_map, baseline_id, out_dir="tables", out_name="scenario_deltas_vs_baseline",
                       order=None, include_std=False, groups=None, csv_dir=None):
     if baseline_id not in scenario_map:

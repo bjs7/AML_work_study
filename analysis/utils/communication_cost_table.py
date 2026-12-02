@@ -30,8 +30,12 @@ V1 (SplitFed):
   Which simplifies to:
     total = n_train_transactions × T × 2 × embed_dim × 4 × 2
 
-  For GNN weight exchange (per batch), the expected number of unique parties per batch
-  is computed empirically from the actual training-data bank-frequency distribution:
+  GNN weights are synced every s batches (SYNC_EVERY; the runs use s = 1), so
+    n_exchanges = 2 × K_s × n_batches / s × T
+  where K_s is the expected number of distinct banks active in s consecutive batches,
+  i.e. E[K_batch] below with B replaced by s × B. For s = 1, K_s = K_batch.
+  The expected number of unique parties per batch is computed empirically from the
+  actual training-data bank-frequency distribution:
     E[K_batch] = Σ_i (1 - (1 - f_i/N)^B)
   where f_i is the number of training transactions in which bank i appears (as
   From or To Bank), N is the total number of training transactions in the pool,
@@ -68,6 +72,10 @@ CLIENT_FRACTION   = 0.1
 T_FEDAVG          = 100          # default --num_rounds
 T_V1_COMPARABLE   = 50           # run_vertical_simple_comparable.sh
 T_V1_SYSTEM       = 20           # run_vertical_simple_system.sh
+# SplitFed GNN-weight sync interval s: parties sync w^GNN with the manager every s batches,
+# i.e. n_batch / s syncs per epoch. The runs sync after every batch (s = 1). Embeddings are
+# exchanged every batch regardless of s (the forward/backward pass needs them).
+SYNC_EVERY        = 1
 BYTES_PER_FLOAT   = 4            # float32
 TRAIN_FRAC        = 0.6          # 60/20/20 temporal split
 
@@ -218,14 +226,17 @@ def v1_embed_bytes(n_batches, t, bs=BATCH_SIZE, ed=EMBED_DIM, bpf=BYTES_PER_FLOA
     """Total bytes = T × n_batches × batch_size × 2 (parties) × embed_dim × 4 × 2 (fwd+bwd)."""
     return t * n_batches * bs * 2 * ed * bpf * 2
 
-def v1_weight_bytes(k_batch, n_batches, t, w=W_V1_PARTY, bpf=BYTES_PER_FLOAT):
-    """GNN backbone weight exchange in SplitFed — per batch, the batch's parties download the
-    current global w^GNN before it and upload their gradient after it; the manager sums the
-    gradients and takes the optimizer step (W_V1_PARTY params each direction).
+def v1_weight_bytes(k_sync, n_batches, t, s=SYNC_EVERY, w=W_V1_PARTY, bpf=BYTES_PER_FLOAT):
+    """GNN backbone weight exchange in SplitFed — at each sync (every s batches) the parties
+    active since the last sync upload their accumulated gradient and download the current
+    global w^GNN; the manager sums the gradients and takes the optimizer step
+    (W_V1_PARTY params each direction). The runs use s = 1 (sync after every batch).
     The implementation shares one model object across parties, so this is implicit there;
     cost shown for a real distributed setting.
-    Total = 2 (up+down) × K_batch × W_V1_PARTY × 4 × n_batches × T."""
-    return 2 * k_batch * w * bpf * n_batches * t
+    k_sync = expected distinct banks active in s consecutive batches (empirical_k_batch with
+    batch_size = s × B); for s = 1 this is the per-batch K_batch.
+    Total = 2 (up+down) × K_s × W_V1_PARTY × 4 × ceil(n_batches / s) × T."""
+    return 2 * k_sync * w * bpf * math.ceil(n_batches / s) * t
 
 def empirical_k_batch(bank_pool_set, df_train, batch_size=BATCH_SIZE):
     """Expected unique parties per batch, computed from empirical bank-frequency distribution.
@@ -325,15 +336,17 @@ for eval_mode, k, n_batches, t in [
     })
 
 # --- V1 GNN weight exchange (real distributed setting) ---
-# Per batch each participating party uploads delta_w^GNN and downloads updated w^GNN.
-# K_batch estimated as expected unique parties per batch (empirical bank frequencies).
+# Every s batches (SYNC_EVERY) each party active since the last sync uploads delta_w^GNN
+# and downloads the updated w^GNN. K_s = expected distinct banks active in s consecutive
+# batches (empirical bank frequencies); s = 1 gives the per-batch count.
 for eval_mode, k, n_batches, t, df_train_mode, bank_pool in [
     ('Comparable', K_V1_COMPARABLE, N_BATCHES_COMPARABLE, T_V1_COMPARABLE, _df_train_comp, _COMPARABLE_POOL),
     ('System',     K_V1_SYSTEM,     N_BATCHES_SYSTEM,     T_V1_SYSTEM,     _df_train_sys,  _SYSTEM_POOL),
 ]:
-    kb     = round(empirical_k_batch(bank_pool, df_train_mode))
+    kb     = round(empirical_k_batch(bank_pool, df_train_mode, batch_size=SYNC_EVERY * BATCH_SIZE))
     per_ex = W_V1_PARTY * BYTES_PER_FLOAT
-    n_exch = 2 * kb * n_batches * t          # up + down, per batch, over all epochs
+    n_sync = math.ceil(n_batches / SYNC_EVERY)
+    n_exch = 2 * kb * n_sync * t             # up + down, per sync, over all epochs
     total  = v1_weight_bytes(kb, n_batches, t)
     rows.append({
         'Scenario':    'SplitFed (V1) — GNN weights',
@@ -341,7 +354,7 @@ for eval_mode, k, n_batches, t, df_train_mode, bank_pool in [
         'K':           kb,
         'T':           t,
         'Per-exchange': f'$W_{{\\text{{GNN}}}} \\times 4$ = {fmt_bytes(per_ex)}',
-        'Exchanges':    f'$2 \\cdot \\hat{{K}}_{{\\text{{batch}}}} \\cdot n_{{\\text{{batch}}}} \\cdot T = {n_exch:,}$',
+        'Exchanges':    f'$2 \\cdot \\hat{{K}}_{{s}} \\cdot n_{{\\text{{batch}}}}/s \\cdot T = {n_exch:,}$',
         'Total':        fmt_bytes(total),
         '_total_bytes': total,
     })
@@ -374,8 +387,8 @@ def _k_str(val):
     except (ValueError, TypeError):
         return ''
 
-_KB_COMP = round(empirical_k_batch(_COMPARABLE_POOL, _df_train_comp))
-_KB_SYS  = round(empirical_k_batch(_SYSTEM_POOL, _df_train_sys))
+_KB_COMP = round(empirical_k_batch(_COMPARABLE_POOL, _df_train_comp, batch_size=SYNC_EVERY * BATCH_SIZE))
+_KB_SYS  = round(empirical_k_batch(_SYSTEM_POOL, _df_train_sys, batch_size=SYNC_EVERY * BATCH_SIZE))
 
 v1_total_bytes = {
     'Comparable': (v1_embed_bytes(N_BATCHES_COMPARABLE, T_V1_COMPARABLE)
