@@ -418,6 +418,140 @@ def write_regime_table(summary_df, regimes, out_path, show_ids=True, rename=None
     out_path.write_text("\n".join(lines) + "\n")
 
 
+# ---------------------------------------------------------------------------
+# Precision-recall curves per seed
+# ---------------------------------------------------------------------------
+
+def collect_seed_pr_curves(scenario_map, ids, recall_grid=None):
+    """Per-seed PR curves from the saved test predictions (laundering_values).
+
+    Scores: pred_probabilities if it holds anything, else avg_prob (as in
+    results_analysis_pr_curves_comparable.py). Each seed's curve is put on a common
+    recall grid with interpolated precision (max precision at recall >= r), so the
+    seeds can be averaged. The operating point is the (recall, precision) of the
+    saved pred_label, i.e. the threshold the tables use.
+
+    Returns {sid: {"grid", "prec_interp" (n_seeds x grid), "curves" [(rec, prec)],
+                   "ap" (per seed), "op" (n_seeds x 2: recall, precision)}}.
+    """
+    from sklearn.metrics import precision_recall_curve, average_precision_score
+    grid = np.linspace(0, 1, 501) if recall_grid is None else recall_grid
+    out = {}
+    for sid in ids:
+        exp = load_experiment(scenario_map[sid]["path"])
+        curves, interp, aps, ops = [], [], [], []
+        for seed in sorted(exp.seed_results, key=lambda s: int(str(s).split("_")[-1])):
+            lv = exp.seed_results[seed].get("laundering_values")
+            if lv is None:
+                continue
+            col = "pred_probabilities" if lv["pred_probabilities"].max() > 0 else "avg_prob"
+            y, s = lv["true_y"].to_numpy(), lv[col].to_numpy()
+            prec, rec, _ = precision_recall_curve(y, s)
+            order = np.argsort(rec)
+            r_sorted = rec[order]
+            p_env = np.maximum.accumulate(prec[order][::-1])[::-1]   # max precision at recall >= r
+            interp.append(np.interp(grid, r_sorted, p_env))
+            curves.append((rec, prec))
+            aps.append(average_precision_score(y, s))
+            yhat = lv["pred_label"].to_numpy()
+            tp = int(((yhat == 1) & (y == 1)).sum())
+            ops.append((tp / max(int(y.sum()), 1), tp / max(int(yhat.sum()), 1)))
+        out[sid] = {"grid": grid, "prec_interp": np.array(interp), "curves": curves,
+                    "ap": np.array(aps), "op": np.array(ops)}
+        print(f"  {sid}: {len(aps)} seeds, AP = {np.mean(aps):.3f} ± {np.std(aps):.3f}")
+    return out
+
+
+def plot_seed_pr_curves(pr, styles, layout="overlay", out_path=None, figsize=None,
+                        show_seeds=None, show_band=None, fontsize=9, op_color=None,
+                        op_errorbars=True):
+    """Plot PR curves from collect_seed_pr_curves.
+
+    styles: {sid: {"label": str, "color": hex, "ls": linestyle, "marker": str}} in plot order.
+    layout: "overlay" (all models in one panel) or "side" (one panel per model, shared y).
+    show_seeds / show_band: thin per-seed curves / mean ± 1 SD band. Defaults: overlay ->
+    band only; side -> seeds only. The mean curve and the operating point (mean of the
+    saved threshold's recall and precision; ± SD bars if op_errorbars) are always drawn.
+    op_color: one colour for all operating points (default: the model's colour).
+    Axes are shown in percent.
+    """
+    from matplotlib.ticker import PercentFormatter
+    from matplotlib.lines import Line2D
+    ids = list(styles)
+    side = layout == "side"
+    show_seeds = side if show_seeds is None else show_seeds
+    show_band = (not side) if show_band is None else show_band
+    if figsize is None:
+        figsize = (3.3 * len(ids), 3.2) if side else (4.4, 3.6)
+    fig, axes = plt.subplots(1, len(ids) if side else 1, figsize=figsize,
+                             sharey=True, squeeze=False)
+    axes = axes[0]
+    overlay_handles = []
+    for i, sid in enumerate(ids):
+        d, st = pr[sid], styles[sid]
+        ax = axes[i] if side else axes[0]
+        c, ls, mk = st["color"], st.get("ls", "-"), st.get("marker", "o")
+        n = len(d["ap"])
+        auc = f"PR-AUC {100 * d['ap'].mean():.1f} ± {100 * d['ap'].std():.1f}"
+        if show_seeds:
+            for rec, prec in d["curves"]:
+                ax.plot(rec, prec, color=c, lw=0.6, alpha=0.35, ls=ls)
+        mean, sd = d["prec_interp"].mean(0), d["prec_interp"].std(0)
+        if show_band:
+            ax.fill_between(d["grid"], np.clip(mean - sd, 0, 1), np.clip(mean + sd, 0, 1),
+                            color=c, alpha=0.18, lw=0)
+        (mean_line,) = ax.plot(d["grid"], mean, color=c, lw=2, ls=ls)
+        (r_m, p_m), (r_s, p_s) = d["op"].mean(0), d["op"].std(0)
+        oc = op_color or c
+        if op_errorbars:
+            ax.errorbar(r_m, p_m, xerr=r_s, yerr=p_s, fmt=mk, ms=6, color=oc, mec="white",
+                        mew=1.2, ecolor=oc, elinewidth=1, capsize=2, zorder=5)
+        else:
+            ax.plot(r_m, p_m, marker=mk, ms=6, ls="none", color=oc, mec="white", mew=1.2,
+                    zorder=5)
+        op_label = "Operating point (mean ± SD)" if op_errorbars else "Operating point (mean)"
+        if side:
+            ax.set_title(st["label"], fontsize=fontsize + 1)
+            hs = [Line2D([], [], color=c, lw=2, ls=ls, label=f"Mean ({auc})")]
+            if show_seeds:
+                hs.append(Line2D([], [], color=c, lw=0.6, alpha=0.6, ls=ls, label="Single seed"))
+            if show_band:
+                hs.append(plt.Rectangle((0, 0), 1, 1, color=c, alpha=0.18, label="± 1 SD"))
+            hs.append(Line2D([], [], marker=mk, ls="none", color=oc, mec="white", ms=6,
+                             label=op_label))
+            ax.legend(handles=hs, fontsize=fontsize - 1.5, loc="lower left", frameon=False)
+        else:
+            mean_line.set_label(f"{st['label']} ({auc})")
+            overlay_handles.append(mean_line)
+    for j, ax in enumerate(axes):
+        ax.set_xlim(0, 1); ax.set_ylim(0, 1.02)
+        ax.xaxis.set_major_formatter(PercentFormatter(xmax=1, decimals=0))
+        ax.yaxis.set_major_formatter(PercentFormatter(xmax=1, decimals=0))
+        ax.set_xlabel("Recall", fontsize=fontsize)
+        if j == 0:
+            ax.set_ylabel("Precision", fontsize=fontsize)
+        ax.tick_params(labelsize=fontsize - 1)
+        ax.grid(True, color="#d9d9d9", lw=0.5)
+        ax.set_axisbelow(True)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+    if not side:
+        overlay_handles.append(Line2D([], [], marker="o", ls="none", color=op_color or "#555555",
+                                      mec="white", ms=6, label=op_label))
+        if show_band:
+            overlay_handles.append(plt.Rectangle((0, 0), 1, 1, color="#555555", alpha=0.18,
+                                                 label="± 1 SD across seeds"))
+        axes[0].legend(handles=overlay_handles, fontsize=fontsize - 1.5, loc="lower left",
+                       frameon=False)
+    fig.tight_layout()
+    if out_path:
+        out_path = Path(out_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out_path, bbox_inches="tight")
+        print(f"Saved: {out_path}")
+    return fig
+
+
 def build_delta_table(scenario_map, baseline_id, out_dir="tables", out_name="scenario_deltas_vs_baseline",
                       order=None, include_std=False, groups=None, csv_dir=None):
     if baseline_id not in scenario_map:

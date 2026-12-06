@@ -7,7 +7,8 @@
 #   S3  individual, batching   individual/GINe__emlps/batching__ibm_hp/20260306_204247
 #   S4  individual, full batch individual/GINe__emlps/ibm_hp/20260306_185326
 #   F1  FedAvg                 FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/20260307_050838
-#   P2  FedProx mu=0.1         FedProx/proportional_C0.1_E5_mu0.1/GINe__emlps/batching__ibm_hp/20260308_045847
+#   F1 reproducibility check   FedAvg/.../batching__ibm_hp/repro_check_current_code (run_fedavg_repro_check.sh)
+#   P2  FedProx mu=0.1        FedProx/proportional_C0.1_E5_mu0.1/GINe__emlps/batching__ibm_hp/20260308_045847
 #   V1 SplitFed               FedGraphSimple/GINe__emlps/batching__ibm_hp/20260712_195549
 #       (seeds 1-8, plus evaluation/ = view ablation and evaluation_old_coupled_norm/)
 #   SplitFed single view       SplitFed/view_sender_only/, SplitFed/view_receiver_only/
@@ -44,6 +45,7 @@ RUNS=(
     "individual/GINe__emlps/batching__ibm_hp/20260306_204247"
     "individual/GINe__emlps/ibm_hp/20260306_185326"
     "FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/20260307_050838"
+    "FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/repro_check_current_code"
     "FedProx/proportional_C0.1_E5_mu0.1/GINe__emlps/batching__ibm_hp/20260308_045847"
     "FedGraphSimple/GINe__emlps/batching__ibm_hp/20260712_195549"
     "SplitFed/view_sender_only"

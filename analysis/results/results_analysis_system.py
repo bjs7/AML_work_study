@@ -7,6 +7,8 @@ from analysis_functions import (
     assert_paths_exist,
     build_scenario_summary_table,
     write_regime_table,
+    collect_seed_pr_curves,
+    plot_seed_pr_curves,
     build_pattern_recall_comparison,
     pattern_recall_delta_vs_baseline,
 )
@@ -105,6 +107,21 @@ regimes_C = {
 }
 write_regime_table(baselines_df, regimes_C, f"{TABLES_BASELINES}/baselines_grouped_system.tex",
                    show_ids=False, rename=headers_C)
+
+# %% ========== PR curves: centralized GNN (S2) vs SplitFed (V1) ==========
+# Same section as Table 5. Mean curve = per-seed interpolated precision averaged on a
+# recall grid; red dot = operating point of the saved threshold (mean over seeds).
+FIGS_BASELINES = f"{WRITING_DIR}/figs/baselines"
+pr_styles = {
+    "S2": {"label": "Centralized GNN", "color": "#257de0", "ls": "-", "marker": "o"},
+    "V1": {"label": "SplitFed",        "color": "#f47230", "ls": "-", "marker": "o"},
+}
+pr_S2_V1 = collect_seed_pr_curves(scenario_map_gnn, list(pr_styles))
+PR_OP = dict(op_color="#c62828", op_errorbars=False)   # operating points: plain red dots
+plot_seed_pr_curves(pr_S2_V1, pr_styles, layout="overlay", **PR_OP,
+                    out_path=f"{FIGS_BASELINES}/pr_curve_S2_V1_overlay_system.pdf")
+plot_seed_pr_curves(pr_S2_V1, pr_styles, layout="side", **PR_OP,
+                    out_path=f"{FIGS_BASELINES}/pr_curve_S2_V1_side_system.pdf")
 
 # %% ========== Appendix: XGBoost with / without graph features ==========
 
