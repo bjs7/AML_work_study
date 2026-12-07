@@ -9,6 +9,7 @@
 #   F1  FedAvg                 FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/20260307_050838
 #   F1 reproducibility check   FedAvg/.../batching__ibm_hp/repro_check_current_code (run_fedavg_repro_check.sh)
 #                              FedAvg/.../batching__ibm_hp/repro_check_march_code   (run_fedavg_march_code_check.sh)
+#                              FedAvg/.../batching__ibm_hp/same_seed_{current,march}_{a,b} (run_fedavg_same_seed_check.sh)
 #   P2  FedProx mu=0.1        FedProx/proportional_C0.1_E5_mu0.1/GINe__emlps/batching__ibm_hp/20260308_045847
 #   V1 SplitFed               FedGraphSimple/GINe__emlps/batching__ibm_hp/20260712_195549
 #       (seeds 1-8, plus evaluation/ = view ablation and evaluation_old_coupled_norm/)
@@ -48,6 +49,10 @@ RUNS=(
     "FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/20260307_050838"
     "FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/repro_check_current_code"
     "FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/repro_check_march_code"
+    "FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/same_seed_current_a"
+    "FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/same_seed_current_b"
+    "FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/same_seed_march_a"
+    "FedAvg/proportional_C0.1_E5/GINe__emlps/batching__ibm_hp/same_seed_march_b"
     "FedProx/proportional_C0.1_E5_mu0.1/GINe__emlps/batching__ibm_hp/20260308_045847"
     "FedGraphSimple/GINe__emlps/batching__ibm_hp/20260712_195549"
     "SplitFed/view_sender_only"
