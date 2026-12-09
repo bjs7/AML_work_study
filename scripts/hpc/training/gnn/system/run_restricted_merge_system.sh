@@ -4,9 +4,14 @@
 # seeds writing into the same run directory (--run_id). The job that finishes
 # last writes the aggregated result across all seeds.
 #
-# RestrictedMerge experiment: same per-party restricted subgraph as SplitFed,
-# but merges (From Bank, To Bank) pair subgraphs into one graph per pair and
-# runs a single GNN with a standard mlp head (not mlp_vert concatenation).
+# RestrictedMerge experiment (S5): same per-party restricted subgraphs as SplitFed.
+# For each bank pair, their union is one graph: one node per account and one copy
+# per transaction (the sending bank's copy). A single GNN runs on it with a standard
+# mlp head (not mlp_vert concatenation).
+#
+# Results go to RestrictedMerge/union/... Runs of the earlier seed-only merge
+# (e.g. 20261122_224325) stay under RestrictedMerge/GINe__emlps/... and are not
+# extended, even when their RUN_ID is passed.
 #
 # Goal: isolate whether the SplitFed vs full_info performance gap is due to
 # restricted information or the two-view concatenation architecture.

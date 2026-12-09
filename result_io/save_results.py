@@ -49,6 +49,10 @@ def _build_path(manager):
         algo_subfolder = f'C{C}_E{E}_R1-{R1}_R2-{R2}'
         if mu > 0:
             algo_subfolder += f'_mu{mu}'
+    elif fl_algo == 'RestrictedMerge':
+        # Union pair graphs (one node per account, one copy per transaction). Runs of the
+        # earlier seed-only merge sit directly under RestrictedMerge/, so the two never mix.
+        algo_subfolder = 'union'
     else:
         algo_subfolder = ''
 
@@ -274,6 +278,8 @@ def create_experiment_config(manager):
         sync_every = getattr(manager.args['fl_parser'], 'sync_every', None)
         if sync_every:
             fl_cfg["sync_every"] = sync_every
+        if manager.args['fl_parser'].fl_algo == 'RestrictedMerge':
+            fl_cfg["pair_graph"] = "union"
 
     model_cfg = {
         "model_type": model_type,

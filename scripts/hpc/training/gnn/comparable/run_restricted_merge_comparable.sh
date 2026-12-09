@@ -2,9 +2,10 @@
 # =============================================================================
 # Submit RestrictedMerge (comparable, lazy_link_neighbor) — single seed.
 #
-# RestrictedMerge experiment: same per-party restricted subgraph as SplitFed,
-# but merges (From Bank, To Bank) pair subgraphs into one graph per pair and
-# runs a single GNN with a standard mlp head (not mlp_vert concatenation).
+# RestrictedMerge experiment: same per-party restricted subgraphs as SplitFed.
+# For each bank pair, their union is one graph: one node per account and one copy
+# per transaction (the sending bank's copy). A single GNN runs on it with a standard
+# mlp head (not mlp_vert concatenation). Results go to RestrictedMerge/union/...
 #
 # Goal: isolate whether the SplitFed vs full_info performance gap is due to
 # restricted information or the two-view concatenation architecture.
